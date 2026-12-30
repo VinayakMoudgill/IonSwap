@@ -4,6 +4,18 @@
 
 Built for Battery Smart HackSmart, Track 01. All data is synthetic.
 
+![Swap console](docs/console.png)
+
+## Screens
+
+| No pack qualifies | Queue match |
+|---|---|
+| ![No pack qualifies](docs/no-pack.png) | ![Queue match](docs/queue.png) |
+
+| Simulation | Acceptance tests |
+|---|---|
+| ![Simulation](docs/simulation.png) | ![Acceptance tests](docs/tests.png) |
+
 ## Run it
 
 ```bash
@@ -18,6 +30,12 @@ Or everything in Docker with PostgreSQL:
 ```bash
 docker compose up --build   # console :3000, API :8000, Postgres :5433
 ```
+
+## Deploy
+
+**API and database on Render:** New → Blueprint → pick this repo. `render.yaml` creates the API and a free Postgres database. Copy the API URL when it's live.
+
+**Console on Vercel:** Add New → Project → pick this repo, set **Root Directory** to `frontend`, and add the environment variable `NEXT_PUBLIC_API` = your Render API URL. Deploy.
 
 ## What's on screen
 
