@@ -37,7 +37,7 @@ export default function BatteryDrawer({ id, onClose }: { id: string | null; onCl
 
 function Body({ b }: { b: Battery }) {
   const stat = (label: string, value: string, tone?: string) => (
-    <div className="py-2.5 flex justify-between border-b border-line last:border-0">
+    <div className="py-2 flex justify-between border-b border-line last:border-0">
       <span className="text-fg2">{label}</span>
       <span className={cx("num font-mono text-[13px]", tone)}>{value}</span>
     </div>
@@ -65,7 +65,7 @@ function Body({ b }: { b: Battery }) {
         {b.safety.length === 0 ? (
           <div className="flex items-center gap-2 text-pos text-[13px]"><span className="size-1.5 rounded-full bg-pos" /> All checks pass</div>
         ) : b.safety.map((s) => (
-          <div key={s.code} className={cx("text-[13px] py-1.5 flex gap-2", s.hard ? "text-neg" : "text-warn")}>
+          <div key={s.code} className={cx("text-[13px] py-1 flex gap-2", s.hard ? "text-neg" : "text-warn")}>
             <span className={cx("mt-[7px] size-1.5 shrink-0 rounded-full", s.hard ? "bg-neg" : "bg-warn")} />{s.label}
           </div>
         ))}
@@ -92,8 +92,8 @@ function Body({ b }: { b: Battery }) {
           <div className="flex items-baseline justify-between mb-2">
             <h3 className="text-[13px] text-muted">Discharge history</h3>
             <span className="text-[12px] text-muted inline-flex gap-3">
-              <span className="inline-flex items-center gap-1.5"><span className="w-3 h-0.5 bg-fg2" />Actual</span>
-              <span className="inline-flex items-center gap-1.5"><span className="w-3 reqline" />Estimate</span>
+              <span className="inline-flex items-center gap-2"><span className="w-3 h-0.5 bg-fg2" />Actual</span>
+              <span className="inline-flex items-center gap-2"><span className="w-3 reqline" />Estimate</span>
             </span>
           </div>
           <HistoryChart rows={hist} />

@@ -32,7 +32,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       <aside className="hidden md:flex w-[240px] shrink-0 flex-col bg-deep border-r border-line sticky top-0 h-screen">
         <div className="h-14 flex items-center gap-2 px-5">
           <Mark />
-          <span className="text-[16px] font-medium tracking-[-0.01em]">IonSwap</span>
+          <span className="text-[16px] font-medium">IonSwap</span>
         </div>
         <div className="px-3 pt-6">
           <div className="px-2 pb-2 text-[12px] text-muted">Station</div>
@@ -41,7 +41,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               const active = href === "/" ? path === "/" : path.startsWith(href);
               return (
                 <Link key={href} href={href}
-                  className={cx("h-9 flex items-center gap-2.5 px-2 rounded-lg transition-colors",
+                  className={cx("h-9 flex items-center gap-2 px-2 rounded-lg transition-colors",
                     active ? "bg-raised text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" : "text-fg2 hover:text-fg hover:bg-card")}>
                   <Icon size={16} strokeWidth={1.5} className={active ? "text-fg" : "text-muted"} />
                   <span className="flex-1">{label}</span>

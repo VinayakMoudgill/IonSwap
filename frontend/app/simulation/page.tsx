@@ -26,17 +26,19 @@ export default function Simulation() {
   const [p, setP] = useState({ seed: 7, n_packs: 50, chargers: 8, peak_scale: 1.6, margin: 0.2, cost_per_interruption: 450 });
   const [sim, setSim] = useState<Sim | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const run = async () => {
     setBusy(true);
-    try { setSim(await api<Sim>("/api/simulate", { ...p, inject: true })); } finally { setBusy(false); }
+    setFailed(false);
+    try { setSim(await api<Sim>("/api/simulate", { ...p, inject: true })); } catch { setFailed(true); } finally { setBusy(false); }
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { run(); }, []);
 
   const by = Object.fromEntries((sim?.results ?? []).map((r) => [r.policy, r]));
-  const field = (k: keyof typeof p, label: string, step = 1) => (
-    <label className="flex flex-col gap-1.5 text-[12px] text-muted">{label}
-      <input className="input num" type="number" step={step} value={p[k]} onChange={(e) => setP({ ...p, [k]: Number(e.target.value) })} />
+  const field = (k: keyof typeof p, label: string, min: number, max: number, step: number | "any" = 1) => (
+    <label className="flex flex-col gap-2 text-[12px] text-muted">{label}
+      <input className="input num" type="number" required min={min} max={max} step={step} value={p[k]} onChange={(e) => setP({ ...p, [k]: Number(e.target.value) })} />
     </label>
   );
 
@@ -46,14 +48,16 @@ export default function Simulation() {
         <div className="text-[13px] text-muted">Live simulation · SimPy</div>
         <h1 className="text-[28px] leading-9 font-medium tracking-[-0.01em]">One station, one day, three ways to allocate</h1>
         <p className="mt-1 text-fg2 max-w-[76ch]">The same arrivals are replayed against each policy, from 06:00 to 20:00. A pack faults at 09:00, a concurrent request
-          races at 11:00, and six packs are pulled for transfer at 16:00, in the evening peak. All figures are synthetic</p>
+          races at 11:00, and six packs are pulled for transfer at 16:00, in the evening peak. All figures are synthetic.</p>
       </header>
 
       <form className="mt-6 card p-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 items-end" onSubmit={(e) => { e.preventDefault(); run(); }}>
-        {field("seed", "Seed")}{field("n_packs", "Packs")}{field("chargers", "Chargers")}{field("peak_scale", "Peak scale", 0.1)}
-        {field("margin", "Margin", 0.05)}{field("cost_per_interruption", "₹ per interruption", 50)}
+        {field("seed", "Seed", 0, 999999)}{field("n_packs", "Packs", 5, 300)}{field("chargers", "Chargers", 1, 100)}{field("peak_scale", "Peak scale", 0.1, 5, "any")}
+        {field("margin", "Margin", 0, 1, "any")}{field("cost_per_interruption", "₹ per interruption", 0, 100000, "any")}
         <button className="btn btn-primary" disabled={busy}><Play size={14} strokeWidth={1.5} /> {busy ? "Running" : "Run"}</button>
       </form>
+
+      {failed && <p className="mt-3 text-[13px] text-neg" role="alert">The simulation could not run. Check the settings and that the API is up, then try again.</p>}
 
       {sim && by.optimised && (
         <>
@@ -76,7 +80,7 @@ export default function Simulation() {
                 <h2 className="font-medium">Drivers turned away, by hour</h2>
                 <div className="flex gap-4 text-[12px] text-muted">
                   {(["optimised", "first", "random"] as const).map((k) => (
-                    <span key={k} className="inline-flex items-center gap-1.5"><span className="w-3 h-0.5 rounded" style={{ background: COLOR[k] }} />{NAMES[k].name}</span>
+                    <span key={k} className="inline-flex items-center gap-2"><span className="w-3 h-0.5 rounded" style={{ background: COLOR[k] }} />{NAMES[k].name}</span>
                   ))}
                 </div>
               </div>
@@ -95,7 +99,7 @@ export default function Simulation() {
                       <div key={k} className="flex justify-between py-2 border-t border-line"><dt className="text-fg2">{k}</dt><dd className="num">{v}</dd></div>
                     ))}
                   </dl>
-                  <p className="mt-3 text-[12px] text-muted">{sim.business.label}. Interruptions are drivers turned away plus trips cut short</p>
+                  <p className="mt-3 text-[12px] text-muted">{sim.business.label}. Interruptions are drivers turned away plus trips cut short.</p>
                 </>
               )}
             </div>
@@ -124,7 +128,7 @@ export default function Simulation() {
                   ["Duplicate allocations", (r: Res) => String(r.duplicate_allocations)],
                 ] as [string, (r: Res) => string][]).map(([label, f]) => (
                   <tr key={label} className="border-t border-line">
-                    <td className="px-5 py-2.5 text-fg2">{label}</td>
+                    <td className="px-5 py-2 text-fg2">{label}</td>
                     {(["random", "first", "optimised"] as const).map((k) => <td key={k} className={cx("text-right pr-5 num", k === "optimised" && "text-fg")}>{by[k] ? f(by[k]) : ""}</td>)}
                   </tr>
                 ))}
@@ -135,11 +139,11 @@ export default function Simulation() {
           <section className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="card p-5">
               <h2 className="font-medium">Who gets turned away</h2>
-              <p className="text-[13px] text-muted mt-1">Unmet rate by trip length. Watch for one group carrying the shortage</p>
+              <p className="text-[13px] text-muted mt-1">Unmet rate by trip length. Watch for one group carrying the shortage.</p>
               <div className="mt-4 flex flex-col gap-4">
                 {["short", "medium", "long"].map((g) => (
                   <div key={g}>
-                    <div className="text-[13px] mb-1.5">{g[0].toUpperCase() + g.slice(1)} trips <span className="text-muted num">· {by.optimised.groups[g]?.requests ?? 0} requests</span></div>
+                    <div className="text-[13px] mb-2">{g[0].toUpperCase() + g.slice(1)} trips <span className="text-muted num">· {by.optimised.groups[g]?.requests ?? 0} requests</span></div>
                     {(["optimised", "first", "random"] as const).map((k) => by[k] && (
                       <div key={k} className="flex items-center gap-3 h-5">
                         <span className="w-24 text-[12px] text-muted">{NAMES[k].name}</span>
@@ -157,7 +161,7 @@ export default function Simulation() {
               <h2 className="font-medium">Injected events</h2>
               <ol className="mt-3">
                 {by.optimised.events.map((e) => (
-                  <li key={e.t} className="py-2.5 border-t border-line first:border-0 grid grid-cols-[52px_1fr] gap-3 text-[13px]">
+                  <li key={e.t} className="py-2 border-t border-line first:border-0 grid grid-cols-[52px_1fr] gap-3 text-[13px]">
                     <span className="font-mono text-[12px] text-muted num">{String(Math.floor(sim.start_hour + e.t / 60)).padStart(2, "0")}:{String(e.t % 60).padStart(2, "0")}</span>
                     <span className="text-fg2">{e.text}</span>
                   </li>
@@ -167,7 +171,7 @@ export default function Simulation() {
                 <div><div className="text-[12px] text-muted">Unsafe allocations</div><div className="text-[28px] leading-8 num">{by.optimised.unsafe_allocations + by.first.unsafe_allocations + by.random.unsafe_allocations}</div></div>
                 <div><div className="text-[12px] text-muted">Duplicate allocations</div><div className="text-[28px] leading-8 num">{by.optimised.duplicate_allocations + by.first.duplicate_allocations + by.random.duplicate_allocations}</div></div>
               </div>
-              <p className="mt-2 text-[12px] text-muted">Across all three policies. Both must stay at zero</p>
+              <p className="mt-2 text-[12px] text-muted">Across all three policies. Both must stay at zero.</p>
             </div>
           </section>
         </>

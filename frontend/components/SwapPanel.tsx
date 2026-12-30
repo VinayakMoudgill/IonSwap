@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowRight, Check, ChevronDown, Clock, MapPin, PhoneCall, RotateCcw, ScanLine, Split,
 } from "lucide-react";
-import { ApiError, Evaluated, FallbackOption, Hold, Option, QueueItem, Recommendation, api, cx, fmt } from "@/lib/api";
+import { ApiError, Demand, Evaluated, FallbackOption, Hold, OpenRequest, Option, QueueItem, Recommendation, api, cx, fmt } from "@/lib/api";
 import RangeBar from "./RangeBar";
 
 type Ctx = {
@@ -27,18 +27,27 @@ function fromPreset(p: Record<string, unknown>): Ctx {
   };
 }
 
+function fromContext(c: Record<string, unknown>): Ctx {
+  return {
+    ...fromPreset(c), hilly: !!c.hilly, rain: !!c.rain,
+    traffic: (c.traffic as string) ?? blank.traffic, ambient_c: (c.ambient_c as number) ?? blank.ambient_c,
+  };
+}
+
 const rid = () => "req-" + Math.random().toString(36).slice(2, 10);
 
 export default function SwapPanel({
-  driver, onRecommendation, onDone,
+  driver, scanNow = false, resume, rival, onRecommendation, onDone,
 }: {
-  driver: QueueItem; onRecommendation: (r: Recommendation | null, hold: Hold | null) => void; onDone: () => void;
+  driver: QueueItem; scanNow?: boolean; resume?: Hold; rival?: string; onRecommendation: (r: Recommendation | null, hold: Hold | null) => void; onDone: () => void;
 }) {
-  const [ctx, setCtx] = useState<Ctx>(() => fromPreset(driver.preset));
+  const [ctx, setCtx] = useState<Ctx>(() => resume?.estimate.context ? fromContext(resume.estimate.context) : driver.request ? fromContext(driver.request.context) : fromPreset(driver.preset));
+  const [scanned, setScanned] = useState(scanNow || !!resume);
   const [rec, setRec] = useState<Recommendation | null>(null);
   const [loading, setLoading] = useState(false);
-  const [hold, setHold] = useState<Hold | null>(null);
+  const [hold, setHold] = useState<Hold | null>(resume ?? null);
   const [issued, setIssued] = useState<Hold | null>(null);
+  const [planned, setPlanned] = useState<{ kind: FallbackOption["kind"]; message: string } | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showWhy, setShowWhy] = useState(false);
@@ -55,7 +64,7 @@ export default function SwapPanel({
     override_wh_per_km: ctx.override_wh_per_km ?? null, override_margin: ctx.override_margin ?? null,
   }), [driver.id, ctx]);
 
-  const run = useCallback(async (b = body) => {
+  const run = useCallback(async (b: typeof body & { resume?: boolean } = body) => {
     setLoading(true);
     try {
       const r = await api<Recommendation>("/api/recommend", b);
@@ -68,35 +77,36 @@ export default function SwapPanel({
     }
   }, [body]);
 
-  // New driver selected: reset and recommend with their preset.
+  // The page remounts this panel for every pick, so it always opens on the profile. Nothing is estimated before the scan.
   useEffect(() => {
-    const c = fromPreset(driver.preset);
-    setCtx(c); setHold(null); setIssued(null); setError(null); setNotice(null); setPicking(false); setShowWhy(false);
-    setShowTrip(false);
-    reqId.current = rid();
-    run({ ...body, ...{
-      declared_km: c.declared_km ? Number(c.declared_km) : null, declared_reason: c.declared_reason || null,
-      extra_passengers: c.extra_passengers, extra_cargo_kg: c.extra_cargo_kg,
-      override_wh_per_km: c.override_wh_per_km ?? null, override_margin: c.override_margin ?? null,
-      hilly: false, traffic: "normal", ambient_c: 31, rain: false,
-    } });
+    if (resume) run({ ...body, resume: true });
+    else if (scanNow) run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [driver.id]);
+  }, []);
 
   useEffect(() => { onRecommendation(rec, hold); }, [rec, hold, onRecommendation]);
+
+  // Put the held packs back. A hold that already ran out has nothing left to release.
+  const free = async (reason: string) => {
+    if (!hold) return;
+    try { await api("/api/release", { reservation_id: hold.id, reason }); } catch (e) {
+      if (!(e instanceof ApiError && e.code === "no_hold")) throw e;
+    }
+    setHold(null);
+    reqId.current = rid();
+  };
+
+  const fail = (e: unknown) =>
+    setError({ code: e instanceof ApiError ? e.code : "error", message: e instanceof Error ? e.message : "Failed" });
 
   const reserve = async (opt: Option, override?: { reason: string; original: string }) => {
     if (!rec) return;
     setError(null); setNotice(null);
     try {
-      if (hold) {
-        await api("/api/release", { reservation_id: hold.id, reason: override?.reason ?? "Switched pack" });
-        setHold(null);
-        reqId.current = rid();
-      }
+      await free(override?.reason ?? "Switched pack");
       const r = await api<{ reservation: Hold; duplicate: boolean }>("/api/reserve", {
         request_id: reqId.current, driver_id: driver.id, battery_ids: opt.pack_ids, target_kwh: rec.demand.target_kwh,
-        operator_id: "OP-17", estimate: rec.demand, override: override ?? null,
+        operator_id: "OP-17", estimate: { ...rec.demand, context: rec.context }, override: override ?? null,
       });
       setHold(r.reservation);
       setPicking(false);
@@ -113,18 +123,36 @@ export default function SwapPanel({
 
   const race = async () => {
     // Two terminals reserve the same pack in the same instant. The conditional update lets exactly one win.
-    if (!rec?.best) return;
+    if (!rec?.best || !rival) return;
     setError(null); setNotice(null);
-    const rival = api<{ reservation: Hold }>("/api/reserve", {
-      request_id: rid(), driver_id: "D02", battery_ids: rec.best.pack_ids, target_kwh: 0.1, operator_id: "OP-22",
+    const other = api<{ reservation: Hold }>("/api/reserve", {
+      request_id: rid(), driver_id: rival, battery_ids: rec.best.pack_ids, target_kwh: 0.1, operator_id: "OP-22",
     });
     const mine = reserve(rec.best);
-    const [r] = await Promise.allSettled([rival, mine]);
+    const [r] = await Promise.allSettled([other, mine]);
     if (r.status === "fulfilled") {
       setNotice(`Terminal OP-22 won ${rec.best.pack_ids.join(" + ")} by a few milliseconds. Recomputed for ${driver.name}. Duplicate allocations: 0`);
       await api("/api/release", { reservation_id: r.value.reservation.id, reason: "Demo race cleanup" }).catch(() => {});
     } else {
       setNotice(`This terminal won ${rec.best.pack_ids.join(" + ")}. Terminal OP-22 was refused and told to recompute. Duplicate allocations: 0`);
+    }
+  };
+
+  // Act on the chosen fallback. A shorter leg continues to the normal scan and handover.
+  const fallback = async (o: FallbackOption, consent: boolean) => {
+    if (!rec) return;
+    setError(null); setNotice(null);
+    try {
+      const r = await api<{ message: string; reservation: Hold | null }>("/api/fallback", {
+        request_id: reqId.current, driver_id: driver.id, kind: o.kind, pack_id: o.pack_id ?? null,
+        station_id: o.station_id ?? null, next_pack_id: o.next_pack_id ?? null, consent, context: rec.context, operator_id: "OP-17",
+      });
+      if (o.kind === "shorter_leg") { setHold(r.reservation); setNotice(r.message); }
+      else setPlanned({ kind: o.kind, message: r.message });
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.code === "options_changed" || err.code === "conflict") { reqId.current = rid(); await run(); }
+      setError({ code: err.code ?? "error", message: err.message });
     }
   };
 
@@ -142,18 +170,31 @@ export default function SwapPanel({
   };
 
   const release = async () => {
-    if (!hold) return;
-    await api("/api/release", { reservation_id: hold.id, reason: "Cancelled by operator" });
-    setHold(null);
-    reqId.current = rid();
-    run();
+    try { await free("Cancelled by operator"); await run(); setNotice(null); } catch (e) { fail(e); }
   };
 
-  const d = rec?.demand;
-  const alternatives: Option[] = useMemo(() => {
-    if (!rec) return [];
-    return rec.alternatives;
-  }, [rec]);
+  // The hold ran out: scan again for a fresh recommendation, or drop it and go back to the profile.
+  const expired = async (again: boolean) => {
+    try {
+      await free("Hold ran out");
+      setNotice(null); setPicking(false);
+      if (again) await run();
+      else { setRec(null); setScanned(false); }
+    } catch (e) { fail(e); }
+  };
+
+  const d = rec?.demand ?? hold?.estimate;
+  // Everything else that covers the trip, apart from the pack currently held or recommended.
+  const current = hold?.battery_ids ?? rec?.best?.pack_ids ?? [];
+  const alternatives = [rec?.best, ...(rec?.alternatives ?? [])].filter((o): o is Option => !!o && o.pack_ids.join() !== current.join());
+
+  // A pack is held for this exact trip, so the trip cannot change under it. Cancel the hold to edit it.
+  const locked = !!(hold || issued || planned);
+
+  if (!scanned && driver.request) return (
+    <RequestCard driver={driver} request={driver.request} onScan={() => { setScanned(true); run(); }} onClosed={onDone} />
+  );
+  if (!scanned) return <Profile driver={driver} ctx={ctx} setCtx={setCtx} onScan={() => { setScanned(true); run(); }} />;
 
   return (
     <div className="flex flex-col gap-4">
@@ -172,21 +213,21 @@ export default function SwapPanel({
               {driver.vehicle}{driver.packs_required > 1 ? ` · ${driver.packs_required} packs` : ""} · {driver.trips ? `${driver.trips} trips on record` : "No trips on record"}
             </div>
           </div>
-          <button className="btn btn-ghost btn-sm" onClick={() => setShowTrip((v) => !v)} aria-expanded={showTrip}>
+          {!locked && <button className="btn btn-ghost btn-sm" onClick={() => setShowTrip((v) => !v)} aria-expanded={showTrip}>
             Trip details <ChevronDown size={14} strokeWidth={1.5} className={cx("transition-transform", showTrip && "rotate-180")} />
-          </button>
+          </button>}
         </div>
 
         {d && (d.questions.length > 0 || d.flags.length > 0) && (
           <div className="mt-4 flex flex-col gap-2">
             {d.questions.map((q) => (
-              <div key={q} className="rounded-lg bg-raised border border-line px-3 py-2.5 text-[13px] flex gap-2.5">
+              <div key={q} className="rounded-lg bg-raised border border-line px-3 py-3 text-[13px] flex gap-2">
                 <span className="text-accent font-medium shrink-0">Ask</span>
                 <span className="text-fg">{q}</span>
               </div>
             ))}
             {d.flags.map((f) => (
-              <div key={f.code} className="rounded-lg border border-line px-3 py-2.5 text-[13px] flex gap-2.5">
+              <div key={f.code} className="rounded-lg border border-line px-3 py-3 text-[13px] flex gap-2">
                 <AlertTriangle size={16} strokeWidth={1.5} className={cx("shrink-0 mt-0.5", f.severity === "warn" ? "text-warn" : "text-muted")} />
                 <div><div className="text-fg">{f.message}</div><div className="text-fg2">{f.action}</div></div>
               </div>
@@ -194,7 +235,7 @@ export default function SwapPanel({
           </div>
         )}
 
-        {showTrip && (
+        {showTrip && !locked && (
           <TripForm ctx={ctx} setCtx={setCtx} onApply={() => { reqId.current = rid(); run(); }} loading={loading} />
         )}
       </div>
@@ -204,7 +245,7 @@ export default function SwapPanel({
         <div className="card p-5 rise">
           <div className="flex items-baseline justify-between">
             <h3 className="text-[13px] text-muted">Energy to next swap</h3>
-            <span className="text-[12px] text-muted num">Decided in {rec!.decision_ms.toFixed(0)} ms</span>
+            {rec && <span className="text-[12px] text-muted num">Decided in {rec.decision_ms.toFixed(0)} ms</span>}
           </div>
           <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-4">
             <Fig label="Trip" value={fmt.km(d.distance_km)} sub={d.distance_source} />
@@ -216,20 +257,22 @@ export default function SwapPanel({
       )}
 
       {error && (
-        <div className="rounded-xl border border-neg/40 bg-neg/10 px-4 py-3 text-[13px] flex gap-2.5 rise">
+        <div className="rounded-xl border border-neg/40 bg-neg/10 px-4 py-3 text-[13px] flex gap-2 rise">
           <AlertTriangle size={16} strokeWidth={1.5} className="text-neg shrink-0 mt-0.5" />
           <div><div className="text-fg">{error.message}</div><div className="text-fg2 font-mono text-[12px] mt-0.5">{error.code}</div></div>
         </div>
       )}
       {notice && (
-        <div className="rounded-xl border border-line bg-raised px-4 py-3 text-[13px] text-fg2 rise">{notice}</div>
+        <div className="rounded-xl border border-line bg-raised px-4 py-3 text-[13px] text-fg2 rise">{fmt.prose(notice)}</div>
       )}
 
       {/* Recommendation / hold / issued */}
       {issued ? (
         <IssuedCard hold={issued} name={driver.name} onNext={onDone} />
-      ) : hold && rec ? (
-        <HoldCard hold={hold} rec={rec} onCommit={commit} onRelease={release} onReject={() => setPicking(true)} />
+      ) : planned ? (
+        <PlannedCard kind={planned.kind} message={planned.message} onNext={onDone} />
+      ) : hold && d ? (
+        <HoldCard hold={hold} demand={d} rec={rec} onCommit={commit} onRelease={release} onExpired={expired} onReject={() => setPicking(true)} />
       ) : rec?.status === "ok" && rec.best && d ? (
         <div className="card p-5 rise">
           <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -244,23 +287,23 @@ export default function SwapPanel({
             </div>
           </div>
           <div className="mt-5"><RangeBar distance={d.distance_km} margin={d.margin_km} range={rec.best.range_km} /></div>
-          <p className="mt-5 text-[15px] leading-[22px] text-fg">{rec.reason}</p>
+          <p className="mt-5 text-[15px] leading-[22px] text-fg">{fmt.prose(rec.reason)}</p>
           <div className="mt-5 flex flex-wrap items-center gap-2">
             <button className="btn btn-primary" onClick={() => reserve(rec.best!)}>
               Reserve {rec.best.pack_ids.join(" + ")} <ArrowRight size={16} strokeWidth={1.5} />
             </button>
             <button className="btn btn-secondary" onClick={() => setPicking((v) => !v)} disabled={!alternatives.length}>Choose another</button>
-            <button className="btn btn-ghost ml-auto" onClick={race} title="Two terminals reserve the same pack at once">Race a second terminal</button>
+            <button className="btn btn-ghost ml-auto" onClick={race} disabled={!rival} title="Two terminals reserve the same pack at once">Race a second terminal</button>
           </div>
         </div>
       ) : rec?.status === "no_pack" && d ? (
-        <NoPackCard rec={rec} />
+        <NoPackCard rec={rec} onChoose={fallback} />
       ) : loading ? (
         <div className="card p-5 text-muted">Recommending</div>
       ) : null}
 
       {picking && rec && (
-        <PickAlternative rec={rec} options={alternatives} onPick={(o, reason) => reserve(o, { reason, original: rec.best!.pack_ids.join(" + ") })}
+        <PickAlternative rec={rec} options={alternatives} onPick={(o, reason) => reserve(o, { reason, original: current.join(" + ") })}
           onCancel={() => setPicking(false)} />
       )}
 
@@ -278,6 +321,87 @@ export default function SwapPanel({
   );
 }
 
+function Profile({ driver, ctx, setCtx, onScan }: { driver: QueueItem; ctx: Ctx; setCtx: (c: Ctx) => void; onScan: () => void }) {
+  return (
+    <form className="card p-8 h-full flex flex-col" onSubmit={(e) => { e.preventDefault(); onScan(); }}>
+      <div className="flex items-center gap-4">
+        <div className="size-12 rounded-full bg-raised border border-line grid place-items-center text-fg2 font-medium">
+          {driver.name.split(" ").map((p) => p[0]).join("")}
+        </div>
+        <div>
+          <h2 className="text-[22px] leading-7 font-medium">{driver.name}</h2>
+          <div className="font-mono text-[13px] text-muted">{driver.vehicle_reg}</div>
+        </div>
+      </div>
+      <div className="mt-6 grid grid-cols-2 sm:grid-cols-5 gap-4">
+        <Fig label="Vehicle" value={driver.vehicle} />
+        <Fig label="Batteries needed" value={String(driver.packs_required)} />
+        <Fig label="Trips on record" value={driver.trips ? String(driver.trips) : "None"} />
+        <Fig label="Area" value={driver.zone} />
+        <Fig label="Waiting" value={fmt.min(driver.wait_min)} />
+      </div>
+      <div className="mt-6 pt-6 border-t border-line">
+        <h3 className="font-medium">Trip details</h3>
+        <p className="mt-1 text-[13px] text-fg2">
+          {driver.trips ? "Enter the distance if this trip is different. Leave it empty to use the driver's usual trip."
+            : "This driver has no trips on record. Ask for the planned distance."}
+        </p>
+        <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3"><TripFields ctx={ctx} setCtx={setCtx} /></div>
+      </div>
+      <div className="mt-auto pt-6">
+        <button className="btn btn-primary"><ScanLine size={16} strokeWidth={1.5} /> Scan driver</button>
+      </div>
+    </form>
+  );
+}
+
+/** A driver who was escalated or is waiting. Opens here instead of starting over. */
+function RequestCard({ driver, request: r, onScan, onClosed }: { driver: QueueItem; request: OpenRequest; onScan: () => void; onClosed: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const time = new Date(r.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const escalated = r.kind === "escalate";
+  const title = escalated ? `Escalated to operations, ${time}` : r.pack_state === "available" ? `${r.pack_id} is ready`
+    : r.pack_state === "charging" ? `Waiting for ${r.pack_id}, about ${fmt.min(r.ready_min ?? 0)}` : `${r.pack_id} is no longer free`;
+  const detail = escalated ? "Scan again if stock has changed, or close the escalation once it is dealt with."
+    : r.pack_state === "charging" ? "Scan again when it is charged. Another driver can still take it first."
+    : r.pack_state === "available" ? "Scan again to check it and reserve it." : "Scan again to see what else is available.";
+  const close = async () => {
+    setBusy(true); setError(null);
+    try { await api(`/api/drivers/${driver.id}/close`, {}); onClosed(); } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not be closed. Try again");
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card p-8 h-full flex flex-col">
+      <h2 className="text-[22px] leading-7 font-medium">{driver.name}</h2>
+      <div className="font-mono text-[13px] text-muted">{driver.vehicle_reg}</div>
+      <div className={cx("mt-8 flex items-center gap-2 font-medium", !escalated && r.pack_state === "available" ? "text-pos" : !escalated && r.pack_state === "charging" ? "text-fg" : "text-warn")}>
+        {escalated ? <PhoneCall size={16} strokeWidth={1.5} /> : <Clock size={16} strokeWidth={1.5} />} {title}
+      </div>
+      {r.required_km != null && <p className="mt-2 text-[15px] leading-[22px]">No pack covered the {fmt.km(r.required_km)} needed, margin included</p>}
+      <p className="mt-1 text-[13px] text-fg2">{detail}</p>
+      {confirm ? (
+        <div className="mt-6 rounded-lg border border-line bg-raised px-4 py-3">
+          <div className="text-[13px]">{driver.name} will be taken off the queue. This cannot be undone</div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button className="btn btn-primary btn-sm" disabled={busy} onClick={close}>Take off the queue</button>
+            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setConfirm(false)}>Keep</button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-6 flex flex-wrap gap-2">
+          <button className="btn btn-primary" onClick={onScan}><ScanLine size={16} strokeWidth={1.5} /> Scan again</button>
+          <button className="btn btn-secondary" onClick={() => setConfirm(true)}>{escalated ? "Close escalation" : "Driver left"}</button>
+        </div>
+      )}
+      {error && <div className="mt-3 text-[13px] text-neg" role="alert">{error}</div>}
+    </div>
+  );
+}
+
 function Fig({ label, value, sub, strong, right }: { label: string; value: string; sub?: string; strong?: boolean; right?: boolean }) {
   return (
     <div className={right ? "text-right" : ""}>
@@ -289,36 +413,9 @@ function Fig({ label, value, sub, strong, right }: { label: string; value: strin
 }
 
 function TripForm({ ctx, setCtx, onApply, loading }: { ctx: Ctx; setCtx: (c: Ctx) => void; onApply: () => void; loading: boolean }) {
-  const set = (k: keyof Ctx, v: unknown) => setCtx({ ...ctx, [k]: v });
   return (
     <form className="mt-4 pt-4 border-t border-line grid grid-cols-2 sm:grid-cols-4 gap-3" onSubmit={(e) => { e.preventDefault(); onApply(); }}>
-      <label className="flex flex-col gap-1.5 text-[12px] text-muted">Declared distance
-        <input className="input num" inputMode="decimal" placeholder="Usual pattern" value={ctx.declared_km} onChange={(e) => set("declared_km", e.target.value)} />
-      </label>
-      <label className="flex flex-col gap-1.5 text-[12px] text-muted">Reason if unusual
-        <select className="input" value={ctx.declared_reason} onChange={(e) => set("declared_reason", e.target.value)}>
-          <option value="">None given</option><option value="route_change">Route change</option>
-          <option value="extra_shift">Extra shift</option><option value="long_trip">Long trip booked</option>
-        </select>
-      </label>
-      <label className="flex flex-col gap-1.5 text-[12px] text-muted">Extra passengers
-        <input className="input num" type="number" min={0} value={ctx.extra_passengers} onChange={(e) => set("extra_passengers", Number(e.target.value))} />
-      </label>
-      <label className="flex flex-col gap-1.5 text-[12px] text-muted">Extra cargo, kg
-        <input className="input num" type="number" min={0} step={25} value={ctx.extra_cargo_kg} onChange={(e) => set("extra_cargo_kg", Number(e.target.value))} />
-      </label>
-      <label className="flex flex-col gap-1.5 text-[12px] text-muted">Traffic
-        <select className="input" value={ctx.traffic} onChange={(e) => set("traffic", e.target.value)}>
-          <option value="light">Light</option><option value="normal">Normal</option><option value="heavy">Heavy</option>
-        </select>
-      </label>
-      <label className="flex flex-col gap-1.5 text-[12px] text-muted">Air temperature, °C
-        <input className="input num" type="number" value={ctx.ambient_c} onChange={(e) => set("ambient_c", Number(e.target.value))} />
-      </label>
-      <div className="flex items-end gap-4 text-[13px] text-fg2 h-full pb-2">
-        <label className="flex items-center gap-2"><input type="checkbox" className="accent-[#7cc4e4]" checked={ctx.hilly} onChange={(e) => set("hilly", e.target.checked)} /> Hills</label>
-        <label className="flex items-center gap-2"><input type="checkbox" className="accent-[#7cc4e4]" checked={ctx.rain} onChange={(e) => set("rain", e.target.checked)} /> Rain</label>
-      </div>
+      <TripFields ctx={ctx} setCtx={setCtx} />
       <div className="flex items-end">
         <button className="btn btn-secondary w-full" disabled={loading}><RotateCcw size={14} strokeWidth={1.5} /> Recalculate</button>
       </div>
@@ -326,34 +423,88 @@ function TripForm({ ctx, setCtx, onApply, loading }: { ctx: Ctx; setCtx: (c: Ctx
   );
 }
 
-function HoldCard({ hold, rec, onCommit, onRelease, onReject }: {
-  hold: Hold; rec: Recommendation; onCommit: (ids: string[]) => void; onRelease: () => void; onReject: () => void;
+function TripFields({ ctx, setCtx }: { ctx: Ctx; setCtx: (c: Ctx) => void }) {
+  const set = (k: keyof Ctx, v: unknown) => setCtx({ ...ctx, [k]: v });
+  return (
+    <>
+      <label className="flex flex-col gap-2 text-[12px] text-muted">Trip distance, km
+        <input className="input num" type="number" min={1} step="any" placeholder="Usual trip" value={ctx.declared_km} onChange={(e) => set("declared_km", e.target.value)} />
+      </label>
+      <label className="flex flex-col gap-2 text-[12px] text-muted">Reason if unusual
+        <select className="input" value={ctx.declared_reason} onChange={(e) => set("declared_reason", e.target.value)}>
+          <option value="">None given</option><option value="route_change">Route change</option>
+          <option value="extra_shift">Extra shift</option><option value="long_trip">Long trip booked</option>
+        </select>
+      </label>
+      <label className="flex flex-col gap-2 text-[12px] text-muted">Extra passengers
+        <input className="input num" type="number" min={0} value={ctx.extra_passengers} onChange={(e) => set("extra_passengers", Number(e.target.value))} />
+      </label>
+      <label className="flex flex-col gap-2 text-[12px] text-muted">Extra cargo, kg
+        <input className="input num" type="number" min={0} step={25} value={ctx.extra_cargo_kg} onChange={(e) => set("extra_cargo_kg", Number(e.target.value))} />
+      </label>
+      <label className="flex flex-col gap-2 text-[12px] text-muted">Traffic
+        <select className="input" value={ctx.traffic} onChange={(e) => set("traffic", e.target.value)}>
+          <option value="light">Light</option><option value="normal">Normal</option><option value="heavy">Heavy</option>
+        </select>
+      </label>
+      <label className="flex flex-col gap-2 text-[12px] text-muted">Air temperature, °C
+        <input className="input num" type="number" value={ctx.ambient_c} onChange={(e) => set("ambient_c", Number(e.target.value))} />
+      </label>
+      <div className="flex items-end gap-4 text-[13px] text-fg2 h-full pb-2">
+        <label className="flex items-center gap-2"><input type="checkbox" className="accent-[#7cc4e4]" checked={ctx.hilly} onChange={(e) => set("hilly", e.target.checked)} /> Hills</label>
+        <label className="flex items-center gap-2"><input type="checkbox" className="accent-[#7cc4e4]" checked={ctx.rain} onChange={(e) => set("rain", e.target.checked)} /> Rain</label>
+      </div>
+    </>
+  );
+}
+
+function HoldCard({ hold, demand, rec, onCommit, onRelease, onExpired, onReject }: {
+  hold: Hold; demand: Demand; rec: Recommendation | null; onCommit: (ids: string[]) => void; onRelease: () => void; onExpired: (again: boolean) => Promise<void>; onReject: () => void;
 }) {
   const [scan, setScan] = useState("");
-  const [left, setLeft] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const remaining = () => (new Date(hold.expires_at).getTime() - Date.now()) / 1000;
+  const [left, setLeft] = useState(remaining);
   useEffect(() => {
-    const t = () => setLeft((new Date(hold.expires_at).getTime() - Date.now()) / 1000);
+    const t = () => setLeft(remaining());
     t();
     const i = setInterval(t, 1000);
     return () => clearInterval(i);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hold.expires_at]);
   const ids = hold.battery_ids;
-  const opt = [rec.best, ...rec.alternatives].find((o) => o && o.pack_ids.join() === ids.join());
+  // The held packs' own range, so the bar is right even when the reservation is reopened later.
+  const held = rec?.evaluated.filter((e) => ids.includes(e.id)) ?? [];
+  const range = held.length === ids.length ? held.reduce((a, e) => a + e.range_km, 0) : 0;
+  const leave = async (again: boolean) => { setBusy(true); try { await onExpired(again); } finally { setBusy(false); } };
+  if (left <= 0) return (
+    <div className="card p-5 rise" role="status">
+      <div className="flex items-center gap-2 text-warn text-[13px]"><Clock size={16} strokeWidth={1.5} /> Hold expired</div>
+      <div className="mt-1 font-mono text-[40px] leading-[44px] tracking-[-0.02em] text-fg2">{ids.join(" + ")}</div>
+      <p className="mt-2 text-fg2">{ids.length > 1 ? "The packs went" : "The pack went"} back to the rack. Scan again to check what is available now.</p>
+      <div className="mt-5 flex flex-wrap gap-2">
+        <button className="btn btn-primary" disabled={busy} onClick={() => leave(true)}>
+          <ScanLine size={16} strokeWidth={1.5} /> Scan again
+        </button>
+        <button className="btn btn-secondary" disabled={busy} onClick={() => leave(false)}>Cancel hold</button>
+      </div>
+    </div>
+  );
   return (
     <div className="card p-5 rise">
       <div className="flex items-center justify-between">
         <div className="text-[13px] text-muted">Reserved {hold.override ? "by override" : ""}{hold.offline_mode ? " · offline, local control" : ""}</div>
-        <div className={cx("text-[13px] num inline-flex items-center gap-1.5", left < 30 ? "text-warn" : "text-fg2")}>
+        <div className={cx("text-[13px] num inline-flex items-center gap-2", left < 30 ? "text-warn" : "text-fg2")}>
           <Clock size={14} strokeWidth={1.5} /> Hold expires in {Math.max(0, Math.floor(left / 60))}:{String(Math.max(0, Math.floor(left % 60))).padStart(2, "0")}
         </div>
       </div>
       <div className="mt-1 font-mono text-[40px] leading-[44px] tracking-[-0.02em]">{ids.join(" + ")}</div>
-      {opt && <div className="mt-4"><RangeBar distance={rec.demand.distance_km} margin={rec.demand.margin_km} range={opt.range_km} /></div>}
-      <div className="mt-5 text-[13px] text-fg2">Scan the pack at handover. The swap commits only if ID, status and reservation still match</div>
+      {range >= demand.required_km && <div className="mt-4"><RangeBar distance={demand.distance_km} margin={demand.margin_km} range={range} /></div>}
+      <div className="mt-5 text-[13px] text-fg2">Scan the pack at handover. The swap commits only if ID, status and reservation still match.</div>
       <form className="mt-3 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); onCommit(scan.split(/[\s,+]+/).filter(Boolean).map((s) => s.toUpperCase())); }}>
         <div className="relative flex-1 min-w-[200px]">
           <ScanLine size={16} strokeWidth={1.5} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-          <input className="input pl-9 font-mono uppercase" placeholder={ids.join(" ")} value={scan} onChange={(e) => setScan(e.target.value)} autoFocus aria-label="Scanned pack ID" />
+          <input className="input pl-9! font-mono uppercase" placeholder={ids.join(" ")} value={scan} onChange={(e) => setScan(e.target.value)} autoFocus aria-label="Scanned pack ID" />
         </div>
         <button type="button" className="btn btn-secondary" onClick={() => setScan(ids.join(" "))}>Use scanner</button>
         <button className="btn btn-primary" disabled={!scan}><Check size={16} strokeWidth={1.5} /> Commit swap</button>
@@ -371,7 +522,7 @@ function IssuedCard({ hold, name, onNext }: { hold: Hold; name: string; onNext: 
     <div className="card p-5 rise">
       <div className="flex items-center gap-2 text-pos text-[13px]"><Check size={16} strokeWidth={1.5} /> Swap committed</div>
       <div className="mt-1 font-mono text-[40px] leading-[44px] tracking-[-0.02em]">{hold.battery_ids.join(" + ")}</div>
-      <div className="mt-2 text-fg2">Issued to {name}. Actual use is compared with the estimate when the pack comes back</div>
+      <div className="mt-2 text-fg2">Issued to {name}. Actual use is compared with the estimate when the pack comes back.</div>
       <button className="btn btn-primary mt-5" onClick={onNext}>Next driver <ArrowRight size={16} strokeWidth={1.5} /></button>
     </div>
   );
@@ -379,17 +530,39 @@ function IssuedCard({ hold, name, onNext }: { hold: Hold; name: string; onNext: 
 
 const FB_ICON = { wait: Clock, station: MapPin, shorter_leg: Split, escalate: PhoneCall } as const;
 
-function NoPackCard({ rec }: { rec: Recommendation }) {
+const FB_ACTION = { wait: "Record wait", station: "Reserve and redirect", shorter_leg: "Reserve both packs", escalate: "Record escalation" } as const;
+const FB_DONE = {
+  wait: ["Wait recorded", "The driver stays in the queue. Scan them again when the pack is charged"],
+  station: ["Driver redirected", "The driver has left this queue"],
+  shorter_leg: ["Shorter leg agreed", ""],
+  escalate: ["Escalation recorded", "The driver stays in the queue until operations respond"],
+} as const;
+
+function PlannedCard({ kind, message, onNext }: { kind: FallbackOption["kind"]; message: string; onNext: () => void }) {
+  const [title, detail] = FB_DONE[kind];
+  return (
+    <div className="card p-5 rise" role="status">
+      <div className="flex items-center gap-2 text-pos text-[13px]"><Check size={16} strokeWidth={1.5} /> {title}</div>
+      <p className="mt-2 text-[15px] leading-[22px]">{fmt.prose(message)}</p>
+      <div className="mt-1 text-[13px] text-fg2">{fmt.prose(detail)}</div>
+      <button className="btn btn-primary mt-5" onClick={onNext}>Next driver <ArrowRight size={16} strokeWidth={1.5} /></button>
+    </div>
+  );
+}
+
+function NoPackCard({ rec, onChoose }: { rec: Recommendation; onChoose: (o: FallbackOption, consent: boolean) => Promise<void> }) {
   const fb = rec.fallback!;
   const [chosen, setChosen] = useState<string | null>(null);
   const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const picked = fb.options.find((o) => o.kind === chosen);
   return (
     <div className="card p-5 rise">
       <div className="text-[13px] text-neg">No pack qualifies</div>
-      <p className="mt-2 text-[15px] leading-[22px]">{rec.reason}</p>
+      <p className="mt-2 text-[15px] leading-[22px]">{fmt.prose(rec.reason)}</p>
       <div className="mt-3 text-[13px] text-fg2 num">The incoming pack has about {fmt.km(fb.incoming_range_km)} left</div>
       {fb.capacity_shortage && (
-        <div className="mt-4 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2.5 text-[13px]">
+        <div className="mt-4 rounded-lg border border-warn/40 bg-warn/10 px-3 py-3 text-[13px]">
           <div>{fb.capacity_shortage.message}</div>
           <div className="text-fg2">{fb.capacity_shortage.action}. Maintenance review: <span className="font-mono">{fb.capacity_shortage.maintenance.join(", ")}</span></div>
         </div>
@@ -403,27 +576,29 @@ function NoPackCard({ rec }: { rec: Recommendation }) {
             <button key={o.kind} onClick={() => setChosen(o.kind)}
               className={cx("text-left rounded-xl border px-4 py-3 flex gap-3 transition-colors",
                 on ? "border-accent/60 bg-raised" : "border-line hover:bg-raised")}>
-              <Icon size={18} strokeWidth={1.5} className={cx("mt-0.5 shrink-0", on ? "text-accent" : "text-muted")} />
+              <Icon size={16} strokeWidth={1.5} className={cx("mt-0.5 shrink-0", on ? "text-accent" : "text-muted")} />
               <div className="flex-1">
                 <div className="flex items-center gap-2">
                   <span className="font-medium">{o.title}</span>
                   {o.requires_consent && <span className="text-[12px] text-warn">Needs driver consent</span>}
                 </div>
-                <div className="text-[13px] text-fg2 mt-0.5">{o.detail}</div>
+                <div className="text-[13px] text-fg2 mt-0.5">{fmt.prose(o.detail)}</div>
+                {o.note && <div className="text-[13px] text-fg mt-2">{o.note}</div>}
               </div>
             </button>
           );
         })}
       </div>
-      {chosen && (
+      {picked && (
         <div className="mt-4 flex items-center gap-3 flex-wrap">
-          {fb.options.find((o) => o.kind === chosen)?.requires_consent && (
+          {picked.requires_consent && (
             <label className="flex items-center gap-2 text-[13px] text-fg2">
-              <input type="checkbox" className="accent-[#7cc4e4]" checked={consent} onChange={(e) => setConsent(e.target.checked)} /> Driver agreed to a shorter first leg
+              <input type="checkbox" className="accent-[#7cc4e4]" checked={consent} onChange={(e) => setConsent(e.target.checked)} /> Driver agreed to swap twice
             </label>
           )}
-          <button className="btn btn-primary" disabled={fb.options.find((o) => o.kind === chosen)?.requires_consent && !consent}>
-            {chosen === "escalate" ? "Contact operations" : chosen === "station" ? "Reserve and redirect" : chosen === "wait" ? "Hold for driver" : "Confirm plan"}
+          <button className="btn btn-primary" disabled={busy || (picked.requires_consent && !consent)}
+            onClick={async () => { setBusy(true); try { await onChoose(picked, consent); } finally { setBusy(false); } }}>
+            {FB_ACTION[picked.kind]}
           </button>
           <span className="text-[12px] text-muted">The trip requirement is never reduced without the driver agreeing</span>
         </div>
@@ -442,7 +617,7 @@ function PickAlternative({ rec, options, onPick, onCancel }: {
         <h3 className="font-medium">Choose another eligible pack</h3>
         <button className="btn btn-ghost btn-sm" onClick={onCancel}>Close</button>
       </div>
-      <p className="mt-1 text-[13px] text-fg2">Only packs that pass every check and cover {fmt.km(rec.demand.required_km)} are offered. The choice is logged with operator OP-17, time and reason</p>
+      <p className="mt-1 text-[13px] text-fg2">Only packs that pass every check and cover {fmt.km(rec.demand.required_km)} are offered. The choice is logged with operator OP-17, time and reason.</p>
       <select className="input mt-3" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason">
         <option>Driver rejected recommended pack</option>
         <option>Recommended pack physically damaged</option>

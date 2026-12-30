@@ -38,7 +38,7 @@ export default function Tests() {
           <div className="text-[13px] text-muted">Exceptions at the station</div>
           <h1 className="text-[28px] leading-9 font-medium tracking-[-0.01em]">Acceptance tests</h1>
           <p className="mt-1 text-fg2 max-w-[68ch]">All 20 exceptions from the design notes, plus the worked example, boundary values and joint allocation.
-            Each runs live against a fresh copy of the station, the same code pytest runs</p>
+            Each runs live against a fresh copy of the station, the same code pytest runs.</p>
         </div>
         <div className="ml-auto flex items-center gap-4">
           {done.length > 0 && (
@@ -65,9 +65,9 @@ export default function Tests() {
                       <div className="text-[12px] text-muted truncate">{c.expectation}</div>
                     </div>
                     {r ? (
-                      <button onClick={() => setOpen(isOpen ? null : c.id)} className="inline-flex items-center gap-1.5 text-[13px]">
-                        {r.passed ? <span className="text-pos inline-flex items-center gap-1.5"><Check size={14} strokeWidth={1.5} /> Pass</span>
-                          : <span className="text-neg inline-flex items-center gap-1.5"><X size={14} strokeWidth={1.5} /> Fail</span>}
+                      <button onClick={() => setOpen(isOpen ? null : c.id)} className="inline-flex items-center gap-2 text-[13px]">
+                        {r.passed ? <span className="text-pos inline-flex items-center gap-2"><Check size={14} strokeWidth={1.5} /> Pass</span>
+                          : <span className="text-neg inline-flex items-center gap-2"><X size={14} strokeWidth={1.5} /> Fail</span>}
                         <ChevronDown size={14} strokeWidth={1.5} className={cx("text-muted transition-transform", isOpen && "rotate-180")} />
                       </button>
                     ) : running === c.id ? <span className="text-[13px] text-muted">Running</span> : (
@@ -77,7 +77,7 @@ export default function Tests() {
                   {isOpen && (
                     <div className="px-5 pb-4 pl-[60px] rise">
                       {r.operator_message && (
-                        <div className="rounded-lg bg-raised border border-line px-3 py-2.5 text-[13px]">
+                        <div className="rounded-lg bg-raised border border-line px-3 py-3 text-[13px]">
                           <div className="text-[12px] text-muted mb-0.5">Operator sees</div>
                           <div>{r.operator_message}</div>
                           {r.next_action && <div className="text-fg2 mt-1">Next: {r.next_action}</div>}

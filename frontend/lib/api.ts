@@ -80,13 +80,24 @@ export type Battery = {
   repairs?: { at: string; note: string }[];
 };
 
+/** An escalation or a wait that has not been settled by a handover yet. */
+export type OpenRequest = { kind: "wait" | "escalate"; at: string; required_km: number | null; context: Record<string, unknown>;
+  pack_id: string | null; pack_state: "charging" | "available" | "gone" | null; ready_min: number | null };
+
 export type QueueItem = {
   id: string; name: string; vehicle: string; vehicle_id: string; vehicle_reg: string; packs_required: number;
   zone: string; scenario: string | null; wait_min: number; trips: number; preset: Record<string, unknown>;
+  request: OpenRequest | null;
 };
 
 export type Hold = { id: string; request_id: string; driver_id: string; battery_ids: string[]; status: string;
-  expires_at: string; target_kwh: number; override: Record<string, string> | null; offline_mode: boolean };
+  expires_at: string; target_kwh: number; override: Record<string, string> | null; offline_mode: boolean;
+  station_id: string; estimate: Demand & { context?: Record<string, unknown> } };
+
+export type Journey = { id: string; driver: string; station: string; status: "leg1" | "leg2" | "complete";
+  first_packs: string[]; second_packs: string[]; leg1_km: number; leg2_km: number; second: Hold };
+
+export type PackOut = { id: string; battery_ids: string[]; driver_id: string; driver: string; km: number; kwh: number };
 
 export type EventRow = { id: number; at: string; kind: string; message: string; driver_id: string | null;
   battery_id: string | null; operator_id: string | null };
@@ -97,6 +108,8 @@ export type StationState = {
   counts: Record<string, number>;
   queue: QueueItem[];
   holds: Hold[];
+  journeys: Journey[];
+  out: PackOut[];
   events: EventRow[];
   server_time: string;
 };
@@ -118,11 +131,11 @@ export type Evaluated = { id: string; battery_type: string; status: string; soc:
   excluded: Exclusion[] };
 
 export type FallbackOption = { kind: "wait" | "station" | "shorter_leg" | "escalate"; title: string; detail: string;
-  requires_consent: boolean; pack_id?: string; pack_ids?: string[]; station_id?: string; eta_min?: number };
+  requires_consent: boolean; pack_id?: string; pack_ids?: string[]; station_id?: string; next_pack_id?: string; note?: string | null; eta_min?: number };
 
 export type Recommendation = {
   status: "ok" | "no_pack"; best: Option | null; alternatives: Option[]; evaluated: Evaluated[]; reason: string;
-  demand: Demand; decision_ms: number; station_online: boolean;
+  demand: Demand; context: Record<string, unknown>; decision_ms: number; station_online: boolean;
   driver: { id: string; name: string; vehicle: string; vehicle_id: string; battery_type: string; packs_required: number;
     vehicle_reg: string; zone: string; trips: { km: number; wh_per_km: number; at: string }[];
     inconsistency_count: number; incoming_kwh: number };
@@ -136,6 +149,9 @@ export const fmt = {
   km: (v: number) => `${Math.round(v)} km`,
   kwh: (v: number) => `${v.toFixed(2)} kWh`,
   pct: (v: number) => `${Math.round(v * 100)}%`,
+  /** Text of several sentences ends with a period, single phrases do not. */
+  prose: (s: string) => (/[.?!]\s/.test(s) && !/[.?!]$/.test(s) ? `${s}.` : s),
+  ago: (iso: string) => { const m = Math.floor((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? "just now" : `${m} min ago`; },
   min: (v: number) => `${Math.max(0, Math.round(v))} min`,
 };
 

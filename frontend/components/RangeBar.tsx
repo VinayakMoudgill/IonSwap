@@ -8,7 +8,7 @@ export default function RangeBar({ distance, margin, range, compact = false }: {
   const covers = range >= required;
   return (
     <div className="relative">
-      <div className={compact ? "flex flex-col gap-1.5" : "flex flex-col gap-2"}>
+      <div className={compact ? "flex flex-col gap-2" : "flex flex-col gap-2"}>
         <div className="flex items-center gap-3">
           {!compact && <span className="w-20 shrink-0 text-[12px] text-muted">Needed</span>}
           <div className="relative flex-1 h-2 rounded-full bg-raised">
@@ -19,9 +19,9 @@ export default function RangeBar({ distance, margin, range, compact = false }: {
         </div>
         <div className="flex items-center gap-3">
           {!compact && <span className="w-20 shrink-0 text-[12px] text-muted">Pack range</span>}
-          <div className="relative flex-1 h-2 rounded-full bg-raised">
-            <div className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-500 ease-out"
-              style={{ width: pct(range), background: covers ? "var(--color-accent)" : "var(--color-neg)" }} />
+          <div className="relative flex-1 h-2 rounded-full bg-raised overflow-hidden">
+            <div className="absolute inset-0 rounded-full transition-transform duration-500 ease-out"
+              style={{ transform: `translateX(-${100 - (range / max) * 100}%)`, background: covers ? "var(--color-accent)" : "var(--color-neg)" }} />
           </div>
         </div>
       </div>

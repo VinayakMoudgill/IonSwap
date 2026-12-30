@@ -117,6 +117,22 @@ class Reservation(Base):
     offline_mode: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class Journey(Base):
+    """One trip covered by two packs, with a swap at another station in between."""
+    __tablename__ = "journeys"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    driver_id: Mapped[str] = mapped_column(ForeignKey("drivers.id"))
+    station_id: Mapped[str] = mapped_column(ForeignKey("stations.id"))   # where the second swap happens
+    status: Mapped[str] = mapped_column(String)          # planned | leg1 | leg2 | complete | cancelled
+    first_id: Mapped[str] = mapped_column(String, index=True)    # reservation for the first pack
+    second_id: Mapped[str] = mapped_column(String, index=True)   # reservation for the second pack
+    leg1_km: Mapped[float] = mapped_column(Float)
+    leg2_km: Mapped[float] = mapped_column(Float)
+    leg2_kwh: Mapped[float] = mapped_column(Float)       # second leg including the margin
+    wh_per_km: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class Event(Base):
     __tablename__ = "events"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

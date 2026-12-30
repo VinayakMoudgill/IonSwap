@@ -48,7 +48,7 @@ backend/
     demand.py        step 02
     eligibility.py   step 03, energy model
     recommend.py     step 04, ranking and explanation
-    fallback.py      wait / another station / shorter leg (consent) / escalate
+    fallback.py      wait / another station / two legs with a second swap (consent) / escalate
     matcher.py       OR-Tools CP-SAT queue matching with time budget and fallback
     simulation.py    SimPy replay of three policies
   app/services.py  reserve, handover, return, forecast on PostgreSQL / SQLite

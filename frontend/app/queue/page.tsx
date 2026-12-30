@@ -28,7 +28,7 @@ export default function QueuePage() {
           <div className="text-[13px] text-muted">When demand exceeds supply</div>
           <h1 className="text-[28px] leading-9 font-medium tracking-[-0.01em]">Queue match</h1>
           <p className="mt-1 text-fg2 max-w-[68ch]">A pack that suits one driver can strand the next. The waiting queue is matched together with OR-Tools,
-            so the most trips are covered with the packs on the rack</p>
+            so the most trips are covered with the packs on the rack.</p>
         </div>
         <button className="btn btn-secondary ml-auto" onClick={load} disabled={busy}><RefreshCw size={14} strokeWidth={1.5} /> Solve again</button>
       </header>
@@ -78,7 +78,7 @@ export default function QueuePage() {
           <p className="mt-3 text-[12px] text-muted max-w-[90ch]">
             Hard constraints: verified, compatible packs that cover demand, each pack once, two-pack sets together. First priority is covered requests,
             queue age breaks ties. Then the smallest surplus, which keeps scarce high-capacity packs for long trips. One second time budget.
-            If it runs out, the best feasible result is used, or the most constrained requests are matched first
+            If it runs out, the best feasible result is used, or the most constrained requests are matched first.
           </p>
         </>
       )}
@@ -97,9 +97,9 @@ function Stat({ label, value, sub, accent }: { label: string; value: string; sub
 }
 
 function Cell({ a, accent }: { a?: { pack_ids: string[]; range_km: number }; accent?: boolean }) {
-  if (!a) return <span className="inline-flex items-center gap-1.5 text-muted"><Minus size={14} strokeWidth={1.5} /> Not covered</span>;
+  if (!a) return <span className="flex items-center gap-2 text-muted"><Minus size={14} strokeWidth={1.5} /> Not covered</span>;
   return (
-    <span className="inline-flex items-center gap-2">
+    <span className="flex items-center gap-2">
       <Check size={14} strokeWidth={1.5} className={accent ? "text-accent" : "text-pos"} />
       <span className={cx("font-mono", accent && "text-accent")}>{a.pack_ids.join(" + ")}</span>
       <span className="text-fg2 num">{fmt.km(a.range_km)}</span>
@@ -148,8 +148,8 @@ function Example() {
           ))}
         </div>
         <p className="mt-3 text-[15px] leading-[22px]">
-          {joint ? "Give Y to A and X to B. Both requests are covered without adding inventory"
-            : "A arrives first and receives X. B cannot use Y. One of two requests is covered"}
+          {joint ? "Give Y to A and X to B. Both requests are covered without adding inventory."
+            : "A arrives first and receives X. B cannot use Y. One of two requests is covered."}
         </p>
         <p className="mt-2 text-[12px] text-muted">From the design notes, page 3</p>
       </div>

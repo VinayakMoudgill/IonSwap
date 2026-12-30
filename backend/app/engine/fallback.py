@@ -22,6 +22,14 @@ class StationView:
     packs: list[PackView]
 
 
+def smallest_covering(packs: list[PackView], vehicle: VehicleSpec, target_kwh: float, ambient_c: float = 30.0) -> PackView | None:
+    """The smallest safe, compatible pack that covers the target."""
+    fits = [(pack_energy(p, ambient_c).kwh, p.id, p) for p in packs
+            if p.status == "available" and p.battery_type == vehicle.battery_type and not safety_exclusions(p)]
+    fits = [f for f in fits if f[0] >= target_kwh]
+    return min(fits)[2] if fits else None
+
+
 def build_fallbacks(
     demand: DemandEstimate,
     vehicle: VehicleSpec,
@@ -82,23 +90,39 @@ def build_fallbacks(
     if safe_here and vehicle.packs_required == 1:
         best = max(safe_here, key=lambda p: pack_energy(p, ambient_c).kwh)
         leg_km = pack_energy(best, ambient_c).kwh * 1000 / demand.wh_per_km / (1 + demand.margin_pct)
-        mids = []
+        next_km = max(demand.distance_km - leg_km, 0.0)
+        next_kwh = next_km * demand.wh_per_km / 1000 * (1 + demand.margin_pct)
+        mids, skipped = [], []
         for s in others:
             road_km = s.distance_km * ROAD_FACTOR
             if not s.is_open or road_km > leg_km * REACH_SAFETY:
                 continue
-            stock = [p for p in s.packs if p.status == "available" and p.battery_type == vehicle.battery_type and not safety_exclusions(p)]
-            if stock:
-                mids.append((road_km, s, len(stock)))
+            second = smallest_covering(s.packs, vehicle, next_kwh, ambient_c)
+            if second:
+                mids.append((road_km, s, second))
+            else:
+                skipped.append((road_km, s))
         if mids:
-            road_km, s, count = max(mids, key=lambda m: m[0])
+            road_km, s, second = max(mids, key=lambda m: m[0])
+            # Say why a station that would have been preferred is not the one offered.
+            passed = max((x for x in skipped if x[0] > road_km), key=lambda x: x[0], default=None)
+            note = None
+            if passed:
+                left = smallest_covering(passed[1].packs, vehicle, 0.0, ambient_c)
+                why = f"has no pack that covers the last {next_km:.0f} km" if left else "has no packs left"
+                note = f"{passed[1].name} {why}, so {s.name} is offered"
             options.append({
                 "kind": "shorter_leg",
                 "title": f"Take {best.id} and swap again at {s.name}",
-                "detail": f"{best.id} safely covers about {leg_km:.0f} km. {s.name} is {road_km:.1f} km on and has "
-                          f"{count} compatible pack{'s' if count != 1 else ''}. Only if the driver agrees",
+                "detail": f"{best.id} covers up to {leg_km:.0f} km. {second.id} at {s.name}, {road_km:.1f} km from here, "
+                          f"covers the last {next_km:.0f} km and will be held for the driver. Only if the driver agrees",
                 "pack_id": best.id,
                 "station_id": s.id,
+                "next_pack_id": second.id,
+                "note": note,
+                "leg_km": leg_km,
+                "next_km": next_km,
+                "next_kwh": next_kwh,
                 "requires_consent": True,
             })
 
