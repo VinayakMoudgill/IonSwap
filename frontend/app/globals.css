@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+/* IonSwap. Direction: an operator console beside a charging rack at night.
+   Quiet graphite chrome; the rack and the range bar carry the color.
+   Signature: the requirement line, a dashed sky-blue hairline marking what this trip needs.
+   Built following unslop by Damir Sokolovsky (@heydamir), CC BY 4.0. */
+
+@theme {
+  --color-bg: #141415;
+  --color-deep: #0f0f10;
+  --color-card: #19191b;
+  --color-raised: #232325;
+  --color-hover: #2a2a2d;
+  --color-fg: #ededed;
+  --color-fg2: #a1a1a6;
+  --color-muted: #85858b;
+  --color-line: rgb(237 237 237 / 0.08);
+  --color-line2: rgb(237 237 237 / 0.14);
+  --color-accent: #7cc4e4;
+  --color-accent-ink: #0b1a22;
+  --color-pos: #4cc38a;
+  --color-warn: #e0a84a;
+  --color-neg: #e5484d;
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html, body { background: var(--color-bg); color: var(--color-fg); }
+body { font-family: var(--font-geist-sans), system-ui, sans-serif; font-size: 14px; line-height: 20px; }
+.num { font-variant-numeric: tabular-nums; }
+::selection { background: rgb(124 196 228 / 0.3); }
+
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 6px; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px;
+  border-radius: 8px; font-weight: 500; transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms var(--ease-out), border-color 150ms var(--ease-out); white-space: nowrap; }
+.btn:active:not(:disabled) { transform: scale(0.98); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: #ededed; color: #141415; box-shadow: inset 0 1px 0 rgba(255,255,255,0.4); }
+.btn-primary:hover:not(:disabled) { background: #ffffff; }
+.btn-secondary { background: var(--color-raised); color: var(--color-fg); border: 1px solid var(--color-line); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
+.btn-secondary:hover:not(:disabled) { background: var(--color-hover); }
+.btn-ghost { color: var(--color-fg2); padding: 0 10px; }
+.btn-ghost:hover:not(:disabled) { color: var(--color-fg); background: var(--color-raised); }
+.btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
+
+.input { height: 36px; border-radius: 8px; background: var(--color-raised); border: 1px solid var(--color-line); padding: 0 12px;
+  color: var(--color-fg); transition: border-color 150ms var(--ease-out); width: 100%; }
+.input:focus { outline: none; border-color: rgb(124 196 228 / 0.6); }
+select.input { appearance: none; background-image: linear-gradient(45deg, transparent 50%, #85858b 50%), linear-gradient(135deg, #85858b 50%, transparent 50%);
+  background-position: calc(100% - 16px) 15px, calc(100% - 11px) 15px; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 28px; }
+
+.card { background: var(--color-card); border: 1px solid var(--color-line); border-radius: 14px; }
+.kbd { font-family: var(--font-geist-mono); font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 4px;
+  border: 1px solid var(--color-line2); color: var(--color-fg2); background: var(--color-raised); }
+
+.reqline { background-image: linear-gradient(to right, var(--color-accent) 60%, transparent 0); background-size: 6px 1px; background-repeat: repeat-x; height: 1px; }
+.reqline-v { background-image: linear-gradient(to bottom, var(--color-accent) 60%, transparent 0); background-size: 1px 6px; background-repeat: repeat-y; width: 1px; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise 360ms var(--ease-out) both; }
+
+@keyframes livepulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.live-dot { animation: livepulse 2.4s ease-in-out infinite; } /* only on genuinely live connectivity */
+
+@media (prefers-reduced-motion: reduce) { .rise, .live-dot { animation: none; } }
